@@ -8,7 +8,7 @@ def part1():
     for line in file:
       if line:
         counter[int(line)] += 1
-  print(prod([x[0] for x in counter.most_common(3)]))
+  return prod([x[0] for x in counter.most_common(3)])
 
 def part2():
   counter = Counter()
@@ -16,10 +16,10 @@ def part2():
     for line in file:
       if line:
         counter[int(line)] += 1
-  print(prod([x[0] for x in counter.most_common()[-3:]]))
+  return prod([x[0] for x in counter.most_common()[-3:]])
 
 if __name__ == "__main__":
   if len(argv) > 1 and argv[1] == "2":
-    part2()
+    print(part2())
   else:
-    part1()
+    print(part1())
