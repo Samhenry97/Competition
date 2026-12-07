@@ -2,6 +2,7 @@ from sys import argv, setrecursionlimit
 from collections import defaultdict
 from PIL import Image, ImageDraw
 import re
+import numpy as np
 setrecursionlimit(100000)
 
 RE_AT = re.compile(r"(\S+) is at ([+-]?\d+),([+-]?\d+)")
@@ -172,6 +173,39 @@ def part2():
           break
 
   return pos.get(goal, 'Unknown')
+
+def part2_linear_algebra():
+  names, rows, bx, by = {}, [], [], []
+
+  def idx(p):
+    return names.setdefault(p, len(names))
+
+  with open('7.txt') as f:
+    for line in f:
+      if m := RE_AT.search(line):
+        p, x, y = m.groups()
+        rows.append([(idx(p), 1.0)])
+        bx.append(float(x))
+        by.append(float(y))
+      elif m := RE_FROM.search(line):
+        p, dx, dy, ref = m.groups()
+        rows.append([(idx(p), 1.0), (idx(ref), -1.0)])
+        bx.append(float(dx))
+        by.append(float(dy))
+      elif m := RE_BETWEEN.search(line):
+        p, l, r = m.groups()
+        rows.append([(idx(p), 2.0), (idx(l), -1.0), (idx(r), -1.0)])
+        bx.append(0.0)
+        by.append(0.0)
+
+  A = np.zeros((len(rows), len(names)))
+  for r, terms in enumerate(rows):
+    for c, val in terms:
+      A[r, c] = val
+
+  xs, _, _, _ = np.linalg.lstsq(A, bx, rcond=None)
+  ys, _, _, _ = np.linalg.lstsq(A, by, rcond=None)
+  return (xs[names['X']], ys[names['X']])
 
 if __name__ == "__main__":
   if len(argv) > 1 and argv[1] == "2":
