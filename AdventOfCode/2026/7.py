@@ -1,6 +1,5 @@
 from sys import argv, setrecursionlimit
 from collections import defaultdict
-from PIL import Image, ImageDraw
 import re
 import numpy as np
 setrecursionlimit(100000)
