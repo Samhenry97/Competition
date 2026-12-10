@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Day 9 – wall solver stepper</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --open: #2563eb; --block: #e5484d; --unk: #c7ccd4; --rock: #3b4252; --accent: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--ink); background: var(--bg); }
+  #app { display: grid; grid-template-columns: 290px 1fr 340px; gap: 14px; padding: 14px; height: 100vh; }
+  aside, main { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow: auto; }
+  main { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  h1 { font-size: 17px; margin: 0 0 10px; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 6px; }
+  textarea { width: 100%; font: 13px/1.25 ui-monospace, Menlo, monospace; padding: 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+  select, button { font: inherit; }
+  button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { background: #f3f4f6; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .err { color: var(--block); font-size: 13px; min-height: 1em; }
+  .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 13px; }
+  .legend svg { flex: none; }
+  .rules p { margin: 6px 0; font-size: 13px; }
+  .rules b { white-space: nowrap; }
+
+  #controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  #slider { width: min(560px, 90%); }
+  #stepLabel { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 110px; text-align: center; }
+  svg#board { max-width: 100%; height: auto; user-select: none; }
+
+  #msg { border-radius: 8px; padding: 12px; border: 1px solid var(--line); border-left: 5px solid var(--muted); font-size: 14.5px; }
+  #msg .badge { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 99px; background: var(--muted); color: #fff; margin-bottom: 6px; }
+  #msg.k-seed { border-left-color: #64748b; } #msg.k-seed .badge { background: #64748b; }
+  #msg.k-check { border-left-color: #94a3b8; } #msg.k-check .badge { background: #94a3b8; }
+  #msg.k-full, #msg.k-only2 { border-left-color: var(--open); } #msg.k-full .badge, #msg.k-only2 .badge { background: var(--open); }
+  #msg.k-rule3 { border-left-color: var(--accent); background: #fffbeb; } #msg.k-rule3 .badge { background: var(--accent); }
+  #msg.k-loop, #msg.k-done { border-left-color: #16a34a; background: #f0fdf4; } #msg.k-loop .badge, #msg.k-done .badge { background: #16a34a; }
+  #msg.k-contradiction, #msg.k-stuck { border-left-color: var(--block); background: #fef2f2; } #msg.k-contradiction .badge, #msg.k-stuck .badge { background: var(--block); }
+  .stats { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 13px; }
+  .stats span:nth-child(even) { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+  #todo { display: flex; flex-wrap: wrap; gap: 4px; font: 12px ui-monospace, Menlo, monospace; }
+  #todo .chip { padding: 1px 6px; border-radius: 4px; background: #eef2ff; border: 1px solid #c7d2fe; }
+  #todo .chip.top { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  #todo .more { color: var(--muted); }
+  #history { list-style: none; padding: 0; margin: 0; font-size: 12.5px; }
+  #history li { padding: 4px 6px; border-radius: 5px; cursor: pointer; color: var(--muted); border-left: 3px solid transparent; }
+  #history li:hover { background: #f3f4f6; }
+  #history li.cur { color: var(--ink); background: #eef2ff; border-left-color: var(--open); }
+  #history li.r3 { border-left-color: var(--accent); }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+
+  /* board */
+  .cell { fill: #fff; }
+  .rock { fill: var(--rock); }
+  .unk { stroke: var(--unk); stroke-dasharray: 2 3; transition: opacity .25s; }
+  .bar { stroke: var(--block); stroke-linecap: round; transition: opacity .25s; }
+  .wire { stroke-linecap: round; transition: opacity .25s, stroke .5s; }
+  .dot { transition: opacity .25s, fill .5s; }
+  .letter { font: 600 10px ui-monospace, Menlo, monospace; fill: #9ca3af; }
+  .letter.given { fill: var(--ink); }
+  .off { opacity: 0; }
+
+  .hl-cell { fill: none; stroke: var(--accent); stroke-width: 3; animation: pulse 1s ease-out; }
+  @keyframes pulse { 0% { stroke-width: 9; opacity: .2; } 100% { stroke-width: 3; opacity: 1; } }
+  .draw { stroke-linecap: round; animation: draw .55s ease-out forwards; }
+  @keyframes draw { from { stroke-dashoffset: var(--len); } to { stroke-dashoffset: 0; } }
+  .slam { stroke-linecap: round; animation: slam .5s ease-out; transform-box: fill-box; transform-origin: center; }
+  @keyframes slam { 0% { transform: scale(2.2); opacity: 0; } 60% { transform: scale(.9); opacity: 1; } 100% { transform: scale(1); } }
+  .ring { fill: none; stroke: var(--accent); stroke-width: 3; animation: pulse 1s ease-out; }
+  .link { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 6 5; animation: march 1s linear infinite; }
+  @keyframes march { to { stroke-dashoffset: -22; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>Day 9 – wall stepper</h1>
+    <div class="row">
+      <label>Preset <select id="preset"></select></label>
+    </div>
+    <textarea id="input" rows="10" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="load" class="primary">Load grid</button>
+      <label><input type="checkbox" id="noop"> show checks that learn nothing</label>
+    </div>
+    <div id="err" class="err"></div>
+
+    <h3>The rules</h3>
+    <div class="rules">
+      <p>Every wall between two neighbouring cells is <b>open</b>, <b>blocked</b> or <b>unknown</b>. Every cell needs exactly <b>2 open</b> walls.</p>
+      <p><b>Rule 2 · full</b> – a cell already has 2 open → block the rest.</p>
+      <p><b>Rule 2 · only two</b> – a cell has only 2 walls that aren't blocked → open both.</p>
+      <p><b>Rule 3</b> – the two loose ends of one piece are touching → block the wall between them (it would close a mini loop).</p>
+    </div>
+
+    <h3>Legend</h3>
+    <div class="legend">
+      <div><svg width="34" height="14"><line x1="4" y1="7" x2="30" y2="7" stroke="#2563eb" stroke-width="5" stroke-linecap="round"/></svg> open wall (wire) – colour = piece</div>
+      <div><svg width="34" height="14"><line x1="17" y1="1" x2="17" y2="13" stroke="#e5484d" stroke-width="3" stroke-linecap="round"/></svg> blocked wall</div>
+      <div><svg width="34" height="14"><line x1="17" y1="1" x2="17" y2="13" stroke="#c7ccd4" stroke-width="1.5" stroke-dasharray="2 3"/></svg> unknown wall</div>
+      <div><svg width="34" height="14"><circle cx="17" cy="7" r="4.5" fill="#2563eb" stroke="#fff" stroke-width="1.5"/></svg> loose end of a piece</div>
+      <div><svg width="34" height="14"><rect x="10" y="0" width="14" height="14" fill="none" stroke="#f59e0b" stroke-width="3"/></svg> cell being looked at</div>
+      <div><svg width="34" height="14"><path d="M4 10 Q17 0 30 10" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="6 5"/></svg> rule 3: same piece's two ends</div>
+    </div>
+    <p style="color:var(--muted);font-size:12px">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>space</kbd> play/pause, <kbd>Home</kbd>/<kbd>End</kbd>. Coordinates are (row, col).</p>
+  </aside>
+
+  <main>
+    <div id="controls">
+      <button id="first" title="Start">⏮</button>
+      <button id="prev" title="Previous step">◀</button>
+      <button id="play" class="primary" title="Play / pause">▶ Play</button>
+      <button id="next" title="Next step">▶</button>
+      <button id="last" title="End">⏭</button>
+      <label>speed
+        <select id="speed">
+          <option value="1">1 / s</option><option value="2" selected>2 / s</option>
+          <option value="5">5 / s</option><option value="15">15 / s</option><option value="60">60 / s</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="skip3"> jump to next rule 3</label>
+    </div>
+    <input type="range" id="slider" min="0" max="0" value="0">
+    <div id="stepLabel"></div>
+    <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+  </main>
+
+  <aside>
+    <div id="msg"></div>
+    <h3>Progress</h3>
+    <div class="stats" id="stats"></div>
+    <h3>todo stack (top first)</h3>
+    <div id="todo"></div>
+    <h3>Recent steps</h3>
+    <ol id="history"></ol>
+  </aside>
+</div>
+
+<script>
+// ===================== SOLVER (JS port of part2() in 9.py) =====================
+// SOLVER START
+const DELTAS = { '|': [[-1, 0], [1, 0]], '-': [[0, -1], [0, 1]], 'F': [[1, 0], [0, 1]],
+                 '7': [[0, -1], [1, 0]], 'L': [[-1, 0], [0, 1]], 'J': [[-1, 0], [0, -1]] };
+const CHECK = [[0, -1], [-1, 0], [0, 1], [1, 0]];  // left, top, right, bottom
+const DIR_NAME = ['left', 'up', 'right', 'down'];
+const TIMES = { '|': 2, '-': 3, 'F': 5, '7': 7, 'L': 11, 'J': 13 };
+
+function letterFor(dirs) {  // dirs: list of CHECK indices that are open
+  for (const [ch, ds] of Object.entries(DELTAS)) {
+    const idx = ds.map(([dy, dx]) => CHECK.findIndex(([a, b]) => a === dy && b === dx)).sort();
+    if (idx.length === dirs.length && idx.every((v, i) => v === [...dirs].sort()[i])) return ch;
+  }
+  return null;
+}
+
+// Runs the whole solve up front and records every step as an event.
+// Each event lists the walls it changed, so the UI can step forwards and backwards.
+function solve(grid) {
+  const R = grid.length, C = grid[0].length;
+  const id = (y, x) => y * C + x;
+  const yx = i => [Math.floor(i / C), i % C];
+  const nm = i => { const [y, x] = yx(i); return `(${y},${x})`; };
+  const inside = (y, x) => y >= 0 && y < R && x >= 0 && x < C && grid[y][x] !== '#';
+  const wallKey = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
+
+  // Same order as Python: x outer, y inner
+  const cells = [];
+  for (let x = 0; x < C; x++) for (let y = 0; y < R; y++) if (grid[y][x] !== '#') cells.push(id(y, x));
+  const N = cells.length;
+
+  const walls = new Map(), wallCells = new Map(), wallsOf = new Map();
+  for (const cell of cells) {
+    const [y, x] = yx(cell);
+    const list = [];
+    for (const [dy, dx] of CHECK) {
+      if (!inside(y + dy, x + dx)) continue;
+      const n = id(y + dy, x + dx), k = wallKey(cell, n);
+      list.push(k);
+      walls.set(k, null);
+      wallCells.set(k, cell < n ? [cell, n] : [n, cell]);
+    }
+    wallsOf.set(cell, list);
+  }
+  const wname = w => { const [a, b] = wallCells.get(w); return `${nm(a)}–${nm(b)}`; };
+
+  const otherEnd = new Map();
+  let openCount = 0;
+  const todo = [];
+  const events = [];
+  let batch = null;      // groups all the walls from seeding one given trace into one step
+  let solved = false;
+  let failed = false;
+
+  function emit(ev) {
+    if (batch && ev !== batch) flush();
+    ev.changes = ev.changes || [];
+    ev.hl = ev.hl || {};
+    ev.todo = { len: todo.length, top: todo.slice(-14).reverse().map(nm) };
+    ev.openCount = openCount;
+    events.push(ev);
+  }
+  function flush() {
+    const b = batch; batch = null;
+    const opened = b.opened.length ? `opens ${b.opened.join(' + ')}` : '';
+    const blocked = b.blocked.length ? `blocks ${b.blocked.join(' + ')}` : '';
+    b.msg = `${nm(b.cell)} is a given <b>${grid[Math.floor(b.cell / C)][b.cell % C]}</b> – it ${[opened, blocked].filter(Boolean).join(', ')}.`;
+    emit(b);
+  }
+
+  // Mirrors set_wall(): returns false if this breaks the puzzle
+  function setWall(w, isOpen, why) {
+    const cur = walls.get(w);
+    const [a, b] = wallCells.get(w);
+    if (cur !== null) {
+      if (cur === isOpen) return true;
+      emit({ kind: 'contradiction', msg: `Wall ${wname(w)} is already <b>${cur ? 'open' : 'blocked'}</b>, but ${why.text || 'this step'} needs it <b>${isOpen ? 'open' : 'blocked'}</b>. Contradiction!`, hl: { cells: [a, b], walls: [w] } });
+      return false;
+    }
+    walls.set(w, isOpen);
+    todo.push(a, b);  // both cells learned something
+
+    let ev;
+    if (why.kind === 'seed') {
+      if (!batch || batch.cell !== why.cell) {
+        if (batch) flush();
+        batch = { kind: 'seed', cell: why.cell, changes: [], opened: [], blocked: [], hl: { cells: [why.cell], walls: [] } };
+      }
+      batch.changes.push({ w, v: isOpen });
+      batch.hl.walls.push(w);
+      (isOpen ? batch.opened : batch.blocked).push(why.dir);
+    } else {
+      ev = { kind: why.kind, changes: [{ w, v: isOpen }], msg: why.text, hl: { cells: why.cell != null ? [why.cell] : [], walls: [w], ends: why.ends } };
+    }
+
+    if (!isOpen) { if (ev) emit(ev); return true; }
+
+    // Opening a wall joins two pieces – grab each side's far end
+    const endA = otherEnd.has(a) ? otherEnd.get(a) : a; otherEnd.delete(a);
+    const endB = otherEnd.has(b) ? otherEnd.get(b) : b; otherEnd.delete(b);
+    openCount++;
+
+    if (endA === b) {
+      if (ev) emit(ev);
+      if (openCount === N) {
+        solved = true;
+        emit({ kind: 'loop', msg: `That closes a loop – and it uses all <b>${N}</b> walls, so it's the one big loop through every cell!`, hl: { walls: [w] } });
+        return true;
+      }
+      emit({ kind: 'contradiction', msg: `That closes a loop with only <b>${openCount}</b> of ${N} walls – a mini loop. Contradiction!`, hl: { walls: [w] } });
+      return false;
+    }
+    otherEnd.set(endA, endB); otherEnd.set(endB, endA);
+    if (ev) {
+      ev.msg += ` <br><span style="color:var(--muted)">This joins two pieces: the wire now runs from ${nm(endA)} to ${nm(endB)}.</span>`;
+      emit(ev);
+    }
+
+    // Rule 3: the new piece's ends are touching – block the wall between them
+    const closing = wallKey(endA, endB);
+    if (walls.has(closing) && walls.get(closing) === null && openCount + 1 < N) {
+      return setWall(closing, false, {
+        kind: 'rule3', ends: [endA, endB],
+        text: `${nm(endA)} and ${nm(endB)} are the two loose ends of the <b>same piece</b>, and they're touching. Opening the wall between them would close a mini loop, so <b>block</b> it.`,
+      });
+    }
+    return true;
+  }
+
+  emit({ kind: 'start', msg: `${N} cells and ${walls.size} walls, all unknown. First, seed the walls of the traces we already know.` });
+
+  // Seed with the traces we already know
+  outer:
+  for (const cell of cells) {
+    const [y, x] = yx(cell);
+    const comp = grid[y][x];
+    if (!(comp in DELTAS)) continue;
+    for (let d = 0; d < 4; d++) {
+      const [dy, dx] = CHECK[d];
+      if (!inside(y + dy, x + dx)) continue;
+      const isOpen = DELTAS[comp].some(([a, b]) => a === dy && b === dx);
+      if (!setWall(wallKey(cell, id(y + dy, x + dx)), isOpen, { kind: 'seed', cell, dir: DIR_NAME[d], text: `the given ${comp} at ${nm(cell)}` })) { failed = true; break outer; }
+    }
+  }
+  if (batch) flush();
+
+  if (!failed) {
+    todo.push(...cells);
+    emit({ kind: 'start', msg: `Seeding done. Now push every cell onto the todo stack and keep popping: each popped cell gets checked against rule 2.` });
+
+    while (todo.length && !failed) {
+      const cell = todo.pop();
+      let open = 0, unknown = 0;
+      for (const w of wallsOf.get(cell)) { if (walls.get(w) === true) open++; else if (walls.get(w) === null) unknown++; }
+      const blocked = wallsOf.get(cell).length - open - unknown;
+      const counts = `${open} open, ${unknown} unknown, ${blocked + (4 - wallsOf.get(cell).length)} blocked`;
+
+      if (open > 2 || open + unknown < 2) {
+        emit({ kind: 'contradiction', msg: `${nm(cell)} has ${counts} – it can't end up with exactly 2 open. Contradiction!`, hl: { cells: [cell] } });
+        failed = true; break;
+      }
+      if (unknown === 0) {
+        emit({ kind: 'check', noop: true, msg: `Pop ${nm(cell)}: ${counts}. Already fully decided.`, hl: { cells: [cell] } });
+        continue;
+      }
+      if (open === 2) {
+        for (const w of wallsOf.get(cell)) {
+          if (walls.get(w) === null && !setWall(w, false, { kind: 'full', cell, text: `Pop ${nm(cell)}: ${counts}. It already has <b>2 open</b> – <b>block</b> wall ${wname(w)}.` })) { failed = true; break; }
+        }
+      } else if (open + unknown === 2) {
+        for (const w of wallsOf.get(cell)) {
+          if (walls.get(w) === null && !setWall(w, true, { kind: 'only2', cell, text: `Pop ${nm(cell)}: ${counts}. Only <b>2 walls could be open</b> – <b>open</b> wall ${wname(w)}.` })) { failed = true; break; }
+        }
+      } else {
+        emit({ kind: 'check', noop: true, msg: `Pop ${nm(cell)}: ${counts}. Can't tell yet.`, hl: { cells: [cell] } });
+      }
+    }
+  }
+
+  let score = null;
+  if (!failed) {
+    const unknownLeft = [...walls.values()].filter(v => v === null).length;
+    if (solved) {
+      score = 0;
+      for (const cell of cells) {
+        const [y, x] = yx(cell);
+        const dirs = [];
+        CHECK.forEach(([dy, dx], d) => { if (inside(y + dy, x + dx) && walls.get(wallKey(cell, id(y + dy, x + dx)))) dirs.push(d); });
+        score += TIMES[letterFor(dirs)] * (1 + y + 1000 * x);
+      }
+      emit({ kind: 'done', msg: `Solved without any guessing! Print time: <b>${score.toLocaleString()}</b> µs.` });
+    } else {
+      emit({ kind: 'stuck', msg: `The todo stack is empty, but <b>${unknownLeft}</b> walls are still unknown. These rules can't finish this board on their own – you'd need to guess and backtrack here.` });
+    }
+  }
+
+  return { R, C, grid, cells, N, walls: [...walls.keys()], wallCells, events, score };
+}
+// SOLVER END
+
+// ===================== UI =====================
+const PRESETS = {
+  'Example 1 (6×6)': `...#..\n......\nF...F.\nL..7..\n......\n...#..`,
+  'Needs rule 3 (6×6)': `...#..\n......\n..L...\n......\nF.....\n...#..`,
+  'Example 2 (10×10)': `..........\n.|.F..|...\n..|....-..\n...L.F-..J\nL...#...-.\n.....-...|\n..7#L..|..\n|.........\n..||..-.-.\n..........`,
+  'Ring around a rock (3×3)': `...\n.#.\n...`,
+  'Stuck – needs guessing (4×4)': `....\n....\n....\n....`,
+};
+
+const $ = s => document.querySelector(s);
+const SVGNS = 'http://www.w3.org/2000/svg';
+const mk = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+let S = null;          // solve result
+let state = new Map(); // wall -> null | true | false, at the current step
+let pos = 0;           // index of the last applied event
+let visible = [];      // indices of events shown in the stepper
+let timer = null;
+let geo = null;        // svg geometry + elements
+
+function parseGrid(text) {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error('Grid is empty.');
+  const w = lines[0].length;
+  lines.forEach((l, i) => {
+    if (l.length !== w) throw new Error(`Row ${i} has length ${l.length}, expected ${w}.`);
+    const bad = [...l].find(ch => !'.#|-F7LJ'.includes(ch));
+    if (bad) throw new Error(`Row ${i} has an unexpected character "${bad}".`);
+  });
+  return lines.map(l => [...l]);
+}
+
+function load() {
+  stop();
+  $('#err').textContent = '';
+  let grid;
+  try { grid = parseGrid($('#input').value); } catch (e) { $('#err').textContent = e.message; return; }
+  if (grid.length * grid[0].length > 2500) $('#err').textContent = 'Big grid – this works, but the animation is meant for small boards.';
+  S = solve(grid);
+  state = new Map(S.walls.map(w => [w, null]));
+  pos = 0;
+  buildBoard();
+  computeVisible();
+  goTo(visible[0]);
+}
+
+function computeVisible() {
+  const showNoop = $('#noop').checked;
+  visible = [];
+  S.events.forEach((ev, i) => { if (showNoop || !ev.noop) visible.push(i); });
+  $('#slider').max = visible.length - 1;
+}
+
+function buildBoard() {
+  const svg = $('#board');
+  svg.innerHTML = '';
+  const { R, C } = S;
+  const s = Math.max(10, Math.min(64, Math.floor(600 / Math.max(R, C))));
+  const pad = 8, W = C * s + pad * 2, H = R * s + pad * 2;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('width', W); svg.setAttribute('height', H);
+  const cx = x => pad + x * s + s / 2, cy = y => pad + y * s + s / 2;
+  const g = name => mk('g', { id: name }, svg);
+  const gCells = g('cells'), gUnk = g('unk'), gBar = g('bars'), gWire = g('wires'), gDot = g('dots'), gText = g('text');
+  const gOver = g('overlay');
+
+  for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+    mk('rect', { x: pad + x * s, y: pad + y * s, width: s, height: s, class: S.grid[y][x] === '#' ? 'rock' : 'cell' }, gCells);
+  }
+  mk('rect', { x: pad, y: pad, width: C * s, height: R * s, fill: 'none', stroke: '#9ca3af', 'stroke-width': 1.5 }, gCells);
+
+  const wallEls = new Map();
+  for (const w of S.walls) {
+    const [a, b] = S.wallCells.get(w);
+    const ay = Math.floor(a / C), ax = a % C, by = Math.floor(b / C), bx = b % C;
+    let bx1, by1, bx2, by2;
+    const inset = s * 0.18;
+    if (ay === by) { const X = pad + bx * s; bx1 = bx2 = X; by1 = pad + ay * s + inset; by2 = pad + (ay + 1) * s - inset; }
+    else { const Y = pad + by * s; by1 = by2 = Y; bx1 = pad + ax * s + inset; bx2 = pad + (ax + 1) * s - inset; }
+    const unk = mk('line', { x1: bx1, y1: by1, x2: bx2, y2: by2, class: 'unk', 'stroke-width': Math.max(1, s * 0.03) }, gUnk);
+    const bar = mk('line', { x1: bx1, y1: by1, x2: bx2, y2: by2, class: 'bar off', 'stroke-width': Math.max(2, s * 0.09) }, gBar);
+    const wire = mk('line', { x1: cx(ax), y1: cy(ay), x2: cx(bx), y2: cy(by), class: 'wire off', 'stroke-width': Math.max(2, s * 0.2) }, gWire);
+    wallEls.set(w, { unk, bar, wire, seg: [cx(ax), cy(ay), cx(bx), cy(by)], barSeg: [bx1, by1, bx2, by2] });
+  }
+
+  const cellEls = new Map();
+  for (const cell of S.cells) {
+    const y = Math.floor(cell / C), x = cell % C;
+    const dot = mk('circle', { cx: cx(x), cy: cy(y), r: Math.max(2.5, s * 0.15), class: 'dot off', stroke: '#fff', 'stroke-width': Math.max(1, s * 0.04) }, gDot);
+    let text = null;
+    if (s >= 22) {
+      text = mk('text', { x: pad + x * s + 3, y: pad + y * s + 11, class: 'letter' + (S.grid[y][x] in DELTAS ? ' given' : '') }, gText);
+      text.style.fontSize = Math.min(13, s * 0.24) + 'px';
+      text.setAttribute('y', pad + y * s + Math.min(13, s * 0.24) + 2);
+    }
+    cellEls.set(cell, { dot, text });
+  }
+
+  // Wall lookup per cell for rendering letters / ends
+  const wallsOfCell = new Map(S.cells.map(c => [c, []]));
+  for (const w of S.walls) { const [a, b] = S.wallCells.get(w); wallsOfCell.get(a).push(w); wallsOfCell.get(b).push(w); }
+
+  geo = { s, pad, cx, cy, wallEls, cellEls, gOver, wallsOfCell };
+}
+
+function apply(ev) { for (const c of ev.changes) state.set(c.w, c.v); }
+function unapply(ev) { for (const c of ev.changes) state.set(c.w, null); }
+
+function goTo(target) {
+  while (pos < target) { pos++; apply(S.events[pos]); }
+  while (pos > target) { unapply(S.events[pos]); pos--; }
+  render();
+}
+
+function pieceColor(root) {
+  const hue = (root * 137.508) % 360;
+  return `hsl(${hue} 70% 45%)`;
+}
+
+function render() {
+  const { C } = S;
+  // Pieces: union-find over open walls
+  const parent = new Map(S.cells.map(c => [c, c]));
+  const find = c => { while (parent.get(c) !== c) { parent.set(c, parent.get(parent.get(c))); c = parent.get(c); } return c; };
+  const deg = new Map(S.cells.map(c => [c, 0]));
+  for (const [w, v] of state) {
+    if (v !== true) continue;
+    const [a, b] = S.wallCells.get(w);
+    deg.set(a, deg.get(a) + 1); deg.set(b, deg.get(b) + 1);
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
+  }
+  const solvedAll = S.events[pos].kind === 'loop' || S.events[pos].kind === 'done';
+
+  for (const [w, el] of geo.wallEls) {
+    const v = state.get(w);
+    el.unk.classList.toggle('off', v !== null);
+    el.bar.classList.toggle('off', v !== false);
+    el.wire.classList.toggle('off', v !== true);
+    if (v === true) el.wire.setAttribute('stroke', solvedAll ? '#16a34a' : pieceColor(find(S.wallCells.get(w)[0])));
+  }
+  for (const [cell, el] of geo.cellEls) {
+    const d = deg.get(cell);
+    el.dot.classList.toggle('off', d !== 1);
+    if (d === 1) el.dot.setAttribute('fill', pieceColor(find(cell)));
+    if (el.text) {
+      let letter = '';
+      if (d === 2) {
+        const y = Math.floor(cell / C), x = cell % C, dirs = [];
+        for (const w of geo.wallsOfCell.get(cell)) {
+          if (state.get(w) !== true) continue;
+          const [a, b] = S.wallCells.get(w), n = a === cell ? b : a;
+          const ny = Math.floor(n / C), nx = n % C;
+          dirs.push(CHECK.findIndex(([dy, dx]) => dy === ny - y && dx === nx - x));
+        }
+        letter = letterFor(dirs) || '';
+      }
+      const y0 = Math.floor(cell / C), x0 = cell % C;
+      el.text.textContent = S.grid[y0][x0] in DELTAS ? S.grid[y0][x0] : letter;
+    }
+  }
+
+  drawOverlay(S.events[pos]);
+  renderPanel();
+}
+
+function drawOverlay(ev) {
+  const g = geo.gOver, { s, pad, cx, cy } = geo, C = S.C;
+  g.innerHTML = '';
+  const hl = ev.hl || {};
+  for (const cell of hl.cells || []) {
+    const y = Math.floor(cell / C), x = cell % C;
+    mk('rect', { x: pad + x * s + 1.5, y: pad + y * s + 1.5, width: s - 3, height: s - 3, rx: 3, class: 'hl-cell' }, g);
+  }
+  const changed = new Set(ev.changes.map(c => c.w));
+  for (const w of hl.walls || []) {
+    const el = geo.wallEls.get(w), v = state.get(w);
+    if (!changed.has(w)) continue;
+    if (v === true) {
+      const [x1, y1, x2, y2] = el.seg, len = Math.hypot(x2 - x1, y2 - y1);
+      const l = mk('line', { x1, y1, x2, y2, class: 'draw', stroke: '#fde047', 'stroke-width': Math.max(2, s * 0.32), 'stroke-dasharray': len, 'stroke-dashoffset': len, opacity: .9 }, g);
+      l.style.setProperty('--len', len);
+      // keep the real wire visible on top of the glow
+      const wire = el.wire.cloneNode(); wire.classList.remove('off'); g.appendChild(wire);
+    } else if (v === false) {
+      const [x1, y1, x2, y2] = el.barSeg;
+      mk('line', { x1, y1, x2, y2, class: 'slam', stroke: '#e5484d', 'stroke-width': Math.max(3, s * 0.14) }, g);
+    }
+  }
+  if (hl.ends) {
+    const [a, b] = hl.ends;
+    const ay = Math.floor(a / C), ax = a % C, by = Math.floor(b / C), bx = b % C;
+    const x1 = cx(ax), y1 = cy(ay), x2 = cx(bx), y2 = cy(by);
+    // bend the link sideways so it doesn't sit on top of the wall
+    const mx = (x1 + x2) / 2 + (y2 - y1) * 0.6, my = (y1 + y2) / 2 - (x2 - x1) * 0.6;
+    mk('path', { d: `M${x1} ${y1} Q${mx} ${my} ${x2} ${y2}`, class: 'link' }, g);
+    for (const [x, y] of [[x1, y1], [x2, y2]]) mk('circle', { cx: x, cy: y, r: s * 0.32, class: 'ring' }, g);
+  }
+}
+
+const BADGE = { start: 'Setup', seed: 'Seed', check: 'Check', full: 'Rule 2 · full', only2: 'Rule 2 · only two', rule3: 'Rule 3',
+                loop: 'Loop closed', done: 'Done', stuck: 'Stuck', contradiction: 'Contradiction' };
+
+function renderPanel() {
+  const ev = S.events[pos];
+  const msg = $('#msg');
+  msg.className = 'k-' + ev.kind;
+  msg.innerHTML = `<span class="badge">${BADGE[ev.kind]}</span><div>${ev.msg}</div>`;
+
+  const vi = visible.indexOf(pos);
+  $('#slider').value = vi;
+  $('#stepLabel').textContent = `step ${vi + 1} / ${visible.length}`;
+
+  let open = 0, blocked = 0, unknown = 0;
+  for (const v of state.values()) { if (v === true) open++; else if (v === false) blocked++; else unknown++; }
+  const r3 = S.events.slice(0, pos + 1).filter(e => e.kind === 'rule3').length;
+  $('#stats').innerHTML = [
+    ['open walls', `${open} / ${S.N}`], ['blocked walls', blocked], ['unknown walls', unknown],
+    ['rule 3 firings so far', r3], ['print time', S.score != null && (ev.kind === 'done' || ev.kind === 'loop') ? S.score.toLocaleString() : '–'],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+
+  const t = ev.todo;
+  $('#todo').innerHTML = t.len === 0 ? '<span class="more">empty</span>'
+    : t.top.map((c, i) => `<span class="chip${i === 0 ? ' top' : ''}">${c}</span>`).join('') + (t.len > t.top.length ? `<span class="more">+${t.len - t.top.length} more</span>` : '');
+
+  const hist = $('#history');
+  hist.innerHTML = '';
+  for (let k = Math.max(0, vi - 6); k <= Math.min(visible.length - 1, vi + 6); k++) {
+    const e = S.events[visible[k]];
+    const li = document.createElement('li');
+    li.innerHTML = `<b>${k + 1}.</b> ${BADGE[e.kind]} – ${e.msg.replace(/<br>.*$/, '').replace(/<[^>]+>/g, '')}`;
+    if (k === vi) li.className = 'cur'; else if (e.kind === 'rule3') li.className = 'r3';
+    li.onclick = () => { stop(); goTo(visible[k]); };
+    hist.appendChild(li);
+  }
+}
+
+function step(dir) {
+  const vi = visible.indexOf(pos);
+  if (dir > 0 && $('#skip3').checked) {
+    const nxt = visible.find(i => i > pos && S.events[i].kind === 'rule3');
+    goTo(nxt != null ? nxt : visible[visible.length - 1]);
+    return;
+  }
+  const ni = Math.max(0, Math.min(visible.length - 1, vi + dir));
+  goTo(visible[ni]);
+}
+function atEnd() { return visible.indexOf(pos) === visible.length - 1; }
+function play() {
+  if (atEnd()) goTo(visible[0]);
+  $('#play').textContent = '⏸ Pause';
+  const tick = () => { if (atEnd()) { stop(); return; } step(1); };
+  timer = setInterval(tick, 1000 / +$('#speed').value);
+}
+function stop() { clearInterval(timer); timer = null; $('#play').textContent = '▶ Play'; }
+
+// Wire up
+const presetSel = $('#preset');
+for (const name in PRESETS) { const o = document.createElement('option'); o.textContent = name; presetSel.appendChild(o); }
+presetSel.value = 'Needs rule 3 (6×6)';
+$('#input').value = PRESETS[presetSel.value];
+presetSel.onchange = () => { $('#input').value = PRESETS[presetSel.value]; load(); };
+$('#load').onclick = load;
+$('#noop').onchange = () => { const cur = pos; computeVisible(); const back = [...visible].reverse().find(i => i <= cur); goTo(back != null ? back : visible[0]); };
+$('#first').onclick = () => { stop(); goTo(visible[0]); };
+$('#last').onclick = () => { stop(); goTo(visible[visible.length - 1]); };
+$('#prev').onclick = () => { stop(); step(-1); };
+$('#next').onclick = () => { stop(); step(1); };
+$('#play').onclick = () => timer ? stop() : play();
+$('#speed').onchange = () => { if (timer) { stop(); play(); } };
+$('#slider').oninput = e => { stop(); goTo(visible[+e.target.value]); };
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowRight') { stop(); step(1); }
+  else if (e.key === 'ArrowLeft') { stop(); step(-1); }
+  else if (e.key === ' ') { e.preventDefault(); timer ? stop() : play(); }
+  else if (e.key === 'Home') { stop(); goTo(visible[0]); }
+  else if (e.key === 'End') { stop(); goTo(visible[visible.length - 1]); }
+});
+load();
+// Optional deep link: 9_stepper.html#step=12 (step numbers as shown in the UI)
+const m = location.hash.match(/step=(\d+)/);
+if (m) goTo(visible[Math.min(visible.length, +m[1]) - 1]);
+</script>
+</body>
+</html>
